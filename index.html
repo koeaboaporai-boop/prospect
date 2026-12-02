@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Prospector BR</title>
+<style>
+:root{--bg:#f5f7f4;--card:#fff;--tx:#18241d;--mut:#5b6b61;--ac:#1f6f4a;--bd:#d8e0da}
+@media(prefers-color-scheme:dark){:root{--bg:#101612;--card:#18211b;--tx:#e8efe9;--mut:#9bab9f;--ac:#4cc38a;--bd:#2a362d}}
+*{box-sizing:border-box}body{margin:0;font:15px/1.5 system-ui,sans-serif;background:var(--bg);color:var(--tx);padding:20px}
+main{max-width:1100px;margin:auto}h1{font-size:22px;margin:0 0 4px}p.s{color:var(--mut);margin:0 0 18px}
+.box{background:var(--card);border:1px solid var(--bd);border-radius:8px;padding:16px;display:grid;gap:10px;grid-template-columns:repeat(auto-fit,minmax(200px,1fr))}
+label{display:grid;gap:4px;font-size:13px;color:var(--mut)}
+input,select,button{font:inherit;padding:9px 10px;border-radius:6px;border:1px solid var(--bd);background:var(--bg);color:var(--tx)}
+button{background:var(--ac);color:#fff;border:0;cursor:pointer;font-weight:600}button:disabled{opacity:.5}
+button.g{background:transparent;color:var(--tx);border:1px solid var(--bd)}
+:focus-visible{outline:2px solid var(--ac);outline-offset:2px}
+.bar{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:14px 0}#st{color:var(--mut)}
+.w{overflow-x:auto;background:var(--card);border:1px solid var(--bd);border-radius:8px}
+table{border-collapse:collapse;width:100%;min-width:800px}th,td{padding:9px 12px;text-align:left;border-bottom:1px solid var(--bd);vertical-align:top}
+th{font-size:13px;color:var(--mut)}a{color:var(--ac)}
+</style>
+</head>
+<body>
+<main>
+<h1>Prospector BR</h1>
+<p class="s">Busque empresas por estado e município e reúna os contatos públicos que elas divulgam.</p>
+<div class="box">
+  <label>Senha<input id="senha" type="password" autocomplete="current-password"></label>
+  <label>Estado<select id="uf"><option value="">Carregando…</option></select></label>
+  <label>Município<select id="mun" disabled><option>Escolha o estado</option></select></label>
+  <label>Fonte<select id="fonte"><option value="maps">Google Maps</option><option value="web">Busca web: Google</option></select></label>
+  <label>O que buscar<input id="termo" placeholder="ex.: clínica odontológica"></label>
+  <label>&nbsp;<button id="go">Buscar contatos</button></label>
+</div>
+<div class="bar">
+  <button class="g" id="mais" disabled>Carregar mais 20</button>
+  <button class="g" id="csv" disabled>Baixar CSV</button>
+  <button class="g" id="limpar">Limpar lista</button>
+  <span id="st">Nenhuma busca ainda.</span>
+</div>
+<div class="w"><table><thead><tr><th>Empresa</th><th>Local</th><th>E-mails</th><th>WhatsApp</th><th>Telefone</th><th>Site</th></tr></thead><tbody id="tb"></tbody></table></div>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+let lista=[],token=null,ultimo=null;
+const esc=s=>String(s).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+try{$("senha").value=sessionStorage.getItem("senha")||""}catch{}
+
+fetch("https://servicodados.ibge.gov.br/api/v1/localidades/estados?orderBy=nome").then(r=>r.json()).then(e=>{
+  $("uf").innerHTML='<option value="">Selecione</option>'+e.map(x=>`<option value="${x.sigla}" data-id="${x.id}">${x.nome}</option>`).join("");
+});
+$("uf").onchange=async()=>{
+  const id=$("uf").selectedOptions[0]?.dataset.id; const m=$("mun");
+  if(!id){m.disabled=true;m.innerHTML="<option>Escolha o estado</option>";return}
+  m.disabled=true;m.innerHTML="<option>Carregando…</option>";
+  const c=await (await fetch(`https://servicodados.ibge.gov.br/api/v1/localidades/estados/${id}/municipios?orderBy=nome`)).json();
+  m.innerHTML=c.map(x=>`<option>${x.nome}</option>`).join("");m.disabled=false;
+};
+
+function render(){
+  $("tb").innerHTML=lista.map(r=>`<tr>
+   <td><a href="${esc(r.maps)}" target="_blank" rel="noopener">${esc(r.nome)}</a></td>
+   <td>${esc(r.municipio)}/${esc(r.uf)}<br><small>${esc(r.endereco)}</small></td>
+   <td>${r.emails.map(e=>`<a href="mailto:${esc(e)}">${esc(e)}</a>`).join("<br>")||"—"}</td>
+   <td>${r.whatsapp.map(w=>`<a href="https://wa.me/${esc(w)}" target="_blank" rel="noopener">${esc(w)}</a>`).join("<br>")||"—"}</td>
+   <td>${esc(r.telefone)||"—"}</td>
+   <td>${r.site?`<a href="${esc(r.site)}" target="_blank" rel="noopener">abrir</a>`:"—"}</td></tr>`).join("");
+  $("csv").disabled=!lista.length;$("mais").disabled=!token;
+  const ce=lista.filter(r=>r.emails.length).length;
+  $("st").textContent=lista.length?`${lista.length} empresas · ${ce} com e-mail`:"Nenhuma busca ainda.";
+}
+
+async function buscar(maisPag){
+  const uf=$("uf").value,municipio=$("mun").value,termo=$("termo").value.trim();
+  if(!uf||!municipio||!termo){$("st").textContent="Preencha estado, município e o que buscar.";return}
+  try{sessionStorage.setItem("senha",$("senha").value)}catch{}
+  $("go").disabled=$("mais").disabled=true;$("st").textContent="Buscando e lendo os sites… pode levar até 30 segundos.";
+  try{
+    const r=await fetch("/api/buscar",{method:"POST",headers:{"Content-Type":"application/json","x-senha":$("senha").value},
+      body:JSON.stringify({termo,municipio,uf,fonte:$("fonte").value,pageToken:maisPag?token:undefined})});
+    const d=await r.json(); if(!r.ok) throw new Error(d.erro||"Falha na busca");
+    const chave=r=>r.nome+"|"+r.endereco; const vistos=new Set(lista.map(chave));
+    lista=lista.concat(d.resultados.filter(x=>!vistos.has(chave(x))));token=d.proximo;
+  }catch(e){$("st").textContent="Erro: "+e.message}
+  $("go").disabled=false;render();
+}
+$("go").onclick=()=>{token=null;buscar(false)};
+$("mais").onclick=()=>buscar(true);
+$("limpar").onclick=()=>{lista=[];token=null;render()};
+$("csv").onclick=()=>{
+  const q=v=>`"${String(v).replace(/"/g,'""')}"`;
+  const linhas=[["Empresa","UF","Município","Endereço","E-mails","WhatsApp","Telefone","Site"].map(q).join(";")]
+   .concat(lista.map(r=>[r.nome,r.uf,r.municipio,r.endereco,r.emails.join(", "),r.whatsapp.join(", "),r.telefone,r.site].map(q).join(";")));
+  const a=document.createElement("a");a.href=URL.createObjectURL(new Blob(["\ufeff"+linhas.join("\n")],{type:"text/csv;charset=utf-8"}));
+  a.download="contatos.csv";a.click();
+};
+</script>
+</body>
+</html>
